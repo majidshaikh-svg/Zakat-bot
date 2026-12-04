@@ -1958,6 +1958,39 @@ def api_cards_upload():
         for k in ("statement_date", "period_start", "period_end"):
             if data.get(k):
                 stmt_data[k] = data.get(k)
+
+        # Month already saved? (C3) The upsert below would overwrite the
+        # statement row and APPEND the new transactions to the old ones —
+        # how EIB Nov-2026 merged into Oct-2026 on 4 Dec. Ask the app first;
+        # only replace (old transactions deleted) when it sends replace=true.
+        ex = requests.get(f"{SUPABASE_URL}/rest/v1/card_statements",
+            headers=SB_HEADERS,
+            params={"bank": f"eq.{bank}", "statement_month": f"eq.{month}",
+                    "select": "id,closing_balance,created_at"})
+        existing = ex.json()[0] if ex.ok and ex.json() else None
+        if existing and not data.get("replace"):
+            txr = requests.get(f"{SUPABASE_URL}/rest/v1/card_transactions",
+                headers=SB_HEADERS,
+                params={"statement_id": f"eq.{existing['id']}", "select": "id"})
+            tx_count = len(txr.json()) if txr.ok else 0
+            r = jsonify({
+                "conflict": True,
+                "error": f"{bank} {month} is already saved.",
+                "existing": {
+                    "closing_balance": existing.get("closing_balance"),
+                    "created_at": existing.get("created_at"),
+                    "transactions": tx_count,
+                },
+            })
+            r.headers["Access-Control-Allow-Origin"] = "*"
+            return r, 409
+        if existing and data.get("replace"):
+            dr = requests.delete(f"{SUPABASE_URL}/rest/v1/card_transactions",
+                headers=SB_HEADERS, params={"statement_id": f"eq.{existing['id']}"})
+            if not dr.ok:
+                r = jsonify({"error": f"Could not clear old transactions: {dr.text}"})
+                r.headers["Access-Control-Allow-Origin"] = "*"
+                return r, 500
         # Use upsert - on_conflict must match the real unique constraint
         # (card_statements_bank_statement_month_key) or PostgREST falls back
         # to a plain insert and fails on duplicates instead of updating.
