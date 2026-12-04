@@ -1953,6 +1953,11 @@ def api_cards_upload():
             "payment_due_date": due_date, "minimum_due": min_due,
             "total_spend": total_spend, "total_credits": total_credits
         }
+        # Real statement dates (C2) — ISO "YYYY-MM-DD"; only sent by newer
+        # app versions, so add them only when present.
+        for k in ("statement_date", "period_start", "period_end"):
+            if data.get(k):
+                stmt_data[k] = data.get(k)
         # Use upsert - on_conflict must match the real unique constraint
         # (card_statements_bank_statement_month_key) or PostgREST falls back
         # to a plain insert and fails on duplicates instead of updating.
